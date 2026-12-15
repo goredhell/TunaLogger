@@ -1,0 +1,70 @@
+# TunaLogger yapılandırması. Değişiklikten sonra servisi yeniden başlatın.
+
+data_dir = "/srv/tunalogger"            # Arşiv, dizin ve anahtarlar. Ayrı bir disk önerilir. (Windows: "D:/TunaLoggerData")
+
+[collector]
+bind = "0.0.0.0"
+udp_port = 514                        # 0 = kapalı
+tcp_port = 0                          # "set mode reliable" (şifresiz)
+tls_port = 6514                       # "set mode reliable" + enc-algorithm (önerilen)
+
+# Her FortiGate için bir blok. Listede olmayan kaynaktan gelen log KABUL EDİLMEZ,
+# panelde "tanımsız kaynak" olarak gösterilir. ips = logun geldiği kaynak adres(ler).
+[[firewall]]
+name = "FW-MERKEZ"
+ips = ["10.0.0.1"]
+
+[[firewall]]
+name = "FW-SUBE1"
+ips = ["10.1.0.1"]
+
+[[firewall]]
+name = "FW-SUBE2"
+ips = ["10.2.0.1"]
+
+# Windows DHCP sunucuları. FortiGate'in dağıttığı IP'ler için bir şey yazmayın, onlar syslog ile gelir.
+# path yoksa: kayıtları DC üzerindeki ajan gönderir (önerilen, dc-agent klasörü).
+# path varsa: TunaLogger paylaşılan klasörü kendisi okur.
+[[dhcp]]
+name = "DC1"
+# path = "/mnt/dhcplogs"
+
+# Misafir portalı ve RADIUS. Posta Güvercini hesabı, RADIUS anahtarı ve metinler panelde: Ayarlar > Hotspot.
+[hotspot]
+enabled = false
+bind = "0.0.0.0"
+port = 8080                           # cert verilirse HTTPS; verilmezse HTTP
+cert = ""                             # Genel bir otoriteden alınmış sertifika zinciri (PEM). Kendinden imzalı OLMAZ, telefonlar uyarır
+key = ""
+radius_port = 1812
+
+[retention]
+access_days = 735                     # 5651 erişim kayıtları: 2 yıl + birkaç gün pay
+utm_days = 180                        # Web adresi/uygulama/tehdit logları (5651 bunları istemez, KVKK açısından kısa tutun)
+
+[timestamp]
+# RFC 3161 zaman damgası sunucusu. Boşsa arşiv yalnızca yerel anahtarla imzalanır ve panel uyarır.
+url = ""
+username = ""                         # Sunucu HTTP Basic kimlik doğrulaması istiyorsa
+password = ""
+ca_file = ""                          # Sağlayıcının kök sertifikası (PEM), doğrulama için
+# Sağlayıcı kendi istemcisini şart koşuyorsa url yerine komut kullanın.
+# {file} damgalanacak dosya, {out} damganın yazılacağı dosya.
+command = []
+
+[backup]
+dir = ""                              # Her mühürlü günün paketi buraya da kopyalanır (ör. "/mnt/nas/tunalogger")
+
+[web]
+bind = "0.0.0.0"
+port = 8443
+
+[limits]
+query_memory = "2GB"
+query_threads = 4
+index_memory = "1GB"
+
+[alerts]
+silent_minutes = 15                   # Bu süre log gelmeyen firewall için uyarı
+min_free_percent = 10
+# E-posta ayarları panelde: Ayarlar > E-posta

@@ -1,0 +1,13 @@
+# Kuruluma özel dosyalar: parola, anahtar ve log içerebilir
+config.toml
+*.key
+*.crt
+*.pem
+*.cred
+/data/
+*.zip
+
+__pycache__/
+*.pyc
+venv/
+.venv/
