@@ -96,29 +96,64 @@ class Query:
         }
 
     # ---- 5651 erişim kaydı (DHCP ile MAC eşlemeli) ----
-    def access(self, extra=(), limit=200, offset=0, order="ts DESC", count=False):
-        w, p = self.where(extra)
+    def leases(self):
+        """MAC eşlemesinde kullanılan DHCP olayları. Ajan kopukluktan sonra eski günleri de gönderir; bölümleme alım gününe
+        göre olduğu için aralığın bir hafta sonrasına da bakılır."""
         fws = ",".join(f"'{f['name']}'" for f in self.s.cfg.firewalls) or "''"  # adlar Config'te harf/rakamla sınırlı
+        src = self.s.source(self.dhcp_roots, "dhcp", self.start - timedelta(days=30), self.end + timedelta(days=7))
+        # g: aynı IP'nin sahibini birlikte belirleyen sunucular. Aynı saniyede birden çok olay varsa kira verme kazanır; sonuç her sorguda aynı olmalı
+        return (f"SELECT * FROM (SELECT *, CASE WHEN dev IN ({fws}) THEN dev ELSE '' END g FROM {src} WHERE eventid IN (10,11,12,16,17,18) AND ip IS NOT NULL) "
+                "QUALIFY row_number() OVER (PARTITION BY g, ip, ts ORDER BY eventid IN (10,11) DESC, eventid DESC, mac, dev) = 1")
+
+    def access(self, extra=(), limit=200, offset=0, order="ts DESC", count=False, mac=None, summary=False):
+        """mac verilirse yalnızca MAC'i (DHCP'ye göre, yoksa FortiGate'in gördüğü) bu olan satırlar; summary: bunların IP başına toplamı."""
+        w, p = self.where(extra)
+        if mac:
+            w += " AND (srcmac = ? OR srcip IN (SELECT ip FROM k WHERE mac = ?))"
+            p += [mac] * 3
 
         def build():
             base = f"SELECT * FROM {self.src('traffic')} WHERE {w}"
             if count:
                 return f"SELECT count(*) n FROM ({base})"
-            dhcp = self.s.source(self.dhcp_roots, "dhcp", self.start - timedelta(days=30), self.end)
+            k = self.leases()
+            page = f"ORDER BY {order} LIMIT {int(limit)} OFFSET {int(offset)}"
+            out = f"SELECT * EXCLUDE (ts) FROM j ORDER BY {order}"
+            if mac:  # MAC eşlemeden sonra belli olur, sayfalama da ondan sonra
+                out = f"SELECT * EXCLUDE (ts) FROM j WHERE mac = ? {page}"
+            if summary:
+                out = ("SELECT srcip ip, dev, mac_src, min(start_ts) first_ts, max(ts) last_ts, count(*) n, sum(sent)::BIGINT sent, sum(rcvd)::BIGINT rcvd "
+                       "FROM j WHERE mac = ? GROUP BY 1,2,3 ORDER BY first_ts")
             return f"""
-              WITH t AS ({base} ORDER BY {order} LIMIT {int(limit)} OFFSET {int(offset)}),
-              k AS (SELECT * FROM {dhcp} WHERE eventid IN (10,11,12,16,17,18) AND ip IS NOT NULL),
+              WITH k AS ({k}), t AS ({base} {'' if mac else page}),
               -- FortiGate'in verdiği kira yalnızca o FortiGate'in trafiğine, Windows'un verdiği hepsine uyar (şubelerde aynı alt ağ olabilir)
-              d AS (SELECT dev fw, ip, ts, host, mac, eventid FROM k WHERE dev IN ({fws})
-                    UNION ALL SELECT x.dev, ip, ts, host, mac, eventid FROM k, (SELECT DISTINCT dev FROM t) x WHERE k.dev NOT IN ({fws}))
-              SELECT t.start_ts, t.ts end_ts, t.dev, t."user", t.srcip, t.srcport,
+              d AS (SELECT dev fw, ip, ts, host, mac, eventid FROM k WHERE g <> ''
+                    UNION ALL SELECT x.dev, ip, ts, host, mac, eventid FROM k, (SELECT DISTINCT dev FROM t) x WHERE g = ''),
+              j AS (SELECT t.ts, t.start_ts, t.ts end_ts, t.dev, t."user", t.srcip, t.srcport,
                      coalesce(CASE WHEN d.eventid IN (10,11) THEN d.mac END, t.srcmac) mac,
                      CASE WHEN d.eventid IN (10,11) AND d.mac IS NOT NULL THEN 'DHCP' WHEN t.srcmac IS NOT NULL THEN 'FortiGate' END mac_src,
                      coalesce(CASE WHEN d.eventid IN (10,11) THEN d.host END, t.srcname) host,
                      t.dstip, t.dstport, t.proto, t.service, t.app, t.dstcountry, t.natip, t.natport, t.action, t.utmaction, t.policyid,
                      t.policyname, t.sent, t.rcvd, t.duration, t.sessionid
-              FROM t ASOF LEFT JOIN d ON t.srcip = d.ip AND t.dev = d.fw AND t.start_ts >= d.ts ORDER BY t.{order}"""
+              FROM t ASOF LEFT JOIN d ON t.srcip = d.ip AND t.dev = d.fw AND t.start_ts >= d.ts)
+              {out}"""
         return self.s.run(build, p)
+
+    def mac_history(self, mac):
+        """MAC adresine hangi dönemlerde hangi IP'ler verildi. Bir dönem, aynı IP için başka bir olay (bırakma, süre dolması,
+        IP'nin başka cihaza verilmesi) gelene kadar sürer; access() ile aynı kural."""
+        def build():
+            k = self.leases()
+            return f"""
+              WITH k AS ({k}),
+              o AS (SELECT *, coalesce(eventid IN (10,11) AND mac = ?, false) own FROM k WHERE (g, ip) IN (SELECT (g, ip) FROM k WHERE mac = ?)),
+              l AS (SELECT *, own AND NOT coalesce(lag(own) OVER w, false) opens FROM o WINDOW w AS (PARTITION BY g, ip ORDER BY ts)),
+              n AS (SELECT *, count(*) FILTER (opens) OVER (PARTITION BY g, ip ORDER BY ts) lease FROM l)
+              SELECT ip, string_agg(DISTINCT dev, ', ') FILTER (own) dev, arg_max(host, ts) FILTER (own) host, min(ts) FILTER (own) first_ts,
+                     max(ts) FILTER (own) last_ts, count(*) FILTER (own) records, min(ts) FILTER (NOT own) end_ts,
+                     arg_min(CASE WHEN eventid IN (10,11) THEN 'IP başka cihaza verildi: ' || coalesce(mac, '?') ELSE event END, ts) FILTER (NOT own) reason
+              FROM n WHERE lease > 0 GROUP BY g, ip, lease HAVING first_ts <= ? AND coalesce(end_ts, ?) >= ? ORDER BY first_ts DESC"""
+        return self.s.run(build, [mac, mac, self.end, self.end, self.start])
 
     # ---- VPN ----
     def vpn(self, user=None):

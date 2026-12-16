@@ -184,6 +184,31 @@ class Pipeline(Base):
         self.assertEqual(lookup(s, self.cfg.index, mid, 2, "203.0.113.201", 41001), [])
 
 
+    def test_mac_history_and_traffic(self):
+        """Aynı IP'yi sırayla iki cihaz kullanır; trafik yalnızca o dönemde IP'yi tutan cihaza yazılmalı."""
+        a, b, at = "00155D000002", "00155D000003", lambda n: self.day + timedelta(hours=n)
+        row = lambda e, n, ip, m: f"{e},{at(n):%m/%d/%y,%H:%M:%S},X,{ip},PC1.local,{m},,1,0,,,,,,,,,0\r\n"
+        (self.tmp / "dhcp" / "DhcpSrvLog-Mon.log").write_text("ID,Date,Time,...\r\n" + row(10, 8, "10.1.0.20", a) + row(11, 9, "10.1.0.20", a)
+            + row(12, 10, "10.1.0.20", a) + row(10, 11, "10.1.0.20", b) + row(10, 12, "10.1.0.21", a) + row(10, 14, "10.1.0.20", a) + row(10, 16, "10.1.0.20", b))
+        ix = Indexer(self.cfg)
+        ix.collect_dhcp()
+        for n in (9, 13, 15, 17):
+            self.put(at(n) + timedelta(minutes=30))
+        ix.process_raw()
+        q = Query(Store(self.cfg), self.cfg.index, self.day, at(24))
+        mac = "00:15:5d:00:00:02"
+        self.assertEqual([(r["ip"], r["first_ts"], r["last_ts"], r["end_ts"], r["records"]) for r in q.mac_history(mac)],
+                         [("10.1.0.20", at(14), at(14), at(16), 1), ("10.1.0.21", at(12), at(12), None, 1), ("10.1.0.20", at(8), at(9), at(10), 2)])
+        self.assertEqual(q.mac_history(mac)[0]["reason"], "IP başka cihaza verildi: 00:15:5d:00:00:03")
+        self.assertEqual([r["end_ts"].hour for r in q.access(mac=mac)], [15, 9])
+        self.assertEqual([r["end_ts"].hour for r in q.access(mac=mac, limit=1, offset=1)], [9])
+        s = q.access(mac=mac, summary=True)
+        self.assertEqual([(r["ip"], r["n"], r["sent"], r["mac_src"]) for r in s], [("10.1.0.20", 2, 200, "DHCP")])
+        self.assertEqual(q.access(mac="02:00:00:00:00:01"), [])  # yönlendiricinin MAC'i, DHCP kaydı varken cihaz sayılmaz
+        late = Query(Store(self.cfg), self.cfg.index, at(13), at(13.5))
+        self.assertEqual([r["ip"] for r in late.mac_history(mac)], ["10.1.0.21"])
+
+
 class Packages(Base):
     def test_export_import(self):
         d = self.sealed()

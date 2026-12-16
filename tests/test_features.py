@@ -67,6 +67,25 @@ class Web(Base):
         return c, r.status_code
 
 
+class MacLookup(Web):
+    def test_mac_input_permission_and_csv(self):
+        settings.set_account(self.cfg, "sorgucu", PW, perms=["sorgu"])
+        settings.set_account(self.cfg, "dhcpci", PW, perms=["dhcp", "csv"])
+        c, _ = self.login("sorgucu")
+        for m in ("00:15:5D:00:00:02", "00155d000002", "0015.5d00.0002", "00-15-5D-00-00-02"):
+            self.assertEqual(c.get(f"/api/mac/history?mac={m}").json, {"mac": "00:15:5d:00:00:02", "rows": []})
+        self.assertEqual(c.get("/api/mac/traffic?mac=00155d000002").json, {"ips": [], "rows": []})
+        for m in ("", "00:15:5D", "' OR 1=1 --"):
+            self.assertEqual(c.get("/api/mac/history", query_string={"mac": m}).status_code, 400)
+        self.assertEqual(c.get("/api/csv/mac?mac=00155d000002").status_code, 403)
+        d, _ = self.login("dhcpci")
+        for p in ("mac/history", "mac/traffic", "csv/mac", "csv/mac-trafik"):
+            self.assertEqual(d.get(f"/api/{p}?mac=00155d000002").status_code, 403, p)
+        s, _ = self.login("patron")
+        for p in ("mac", "mac-trafik"):
+            self.assertEqual(s.get(f"/api/csv/{p}?mac=00155d000002").status_code, 200)
+
+
 class Permissions(Web):
     def test_every_endpoint_is_denied_by_default(self):
         settings.set_account(self.cfg, "bos", PW, perms=[])

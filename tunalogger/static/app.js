@@ -239,19 +239,7 @@ const PAGES = {
     ["subtype", "Tür", [["", "Tümü"], ["system", "Sistem"], ["user", "Kimlik doğrulama"], ["vpn", "VPN"], ["router", "Yönlendirme"], ["ha", "HA"], ["wireless", "Kablosuz"]]])],
   dhcp: ["DHCP", listPage("DHCP kiraları", "dhcp", [["srcip", "IP"], ["q", "Cihaz adı, MAC"]],
     [{ t: "Zaman", f: r => when(r.ts) }, { t: "Sunucu", k: "dev" }, { t: "Olay", k: "event" }, { t: "IP", k: "ip" }, { t: "Cihaz adı", k: "host" }, { t: "MAC", k: "mac" }], false)],
-  sorgu: ["5651 sorgusu", async (out, get) => {
-    const v = { when: trNow().slice(0, 16), natip: "", natport: "", dstip: "", srcip: "", tol: "2" }, body = h("div");
-    const q = () => new URLSearchParams(Object.entries({ ...v, src: F.src }).filter(x => x[1] !== "")).toString();
-    const inp = (k, t, ph, type = "text") => field(t, h("input", { type, step: 1, value: v[k], placeholder: ph, oninput: e => v[k] = e.target.value.trim() }));
-    const load = () => get(body, async () => {
-      const rows = (await api("lookup?" + q())).rows;
-      return panel(`${num(rows.length)} eşleşme${rows.length === 1000 ? " (ilk 1.000; port ya da hedef IP ekleyerek daraltın)" : ""}`, table(accessCols(), rows, "Bu ölçütlere uyan oturum bulunamadı. Saat payını artırın ya da yalnızca IP ile deneyin."));
-    });
-    out.append(h("div", { class: "head" }, h("h1", {}, "5651 sorgusu"), h("div", { class: "filters" }, csvBtn("lookup", q), printBtn())),
-      h("p", { class: "muted" }, "Resmî bir talepte verilen gerçek (dış) IP, port ve saate göre o anda açık olan oturumları; iç IP, MAC, cihaz adı ve kullanıcı bilgisiyle bulur. Saatler Türkiye saatidir; talepteki saat UTC ise 3 saat ekleyin."),
-      h("form", { class: "panel filters", onsubmit: e => { e.preventDefault(); load(); } }, srcSelect(() => { }), inp("when", "Tarih ve saat", "", "datetime-local"), inp("tol", "Pay (± dakika)", "2", "number"),
-        inp("natip", "Gerçek (dış) IP", "203.0.113.10"), inp("natport", "Dış port", "51234", "number"), inp("dstip", "Hedef IP", "isteğe bağlı"), inp("srcip", "İç IP", "isteğe bağlı"), h("button", { class: "primary" }, "Sorgula")), body);
-  }],
+  sorgu: ["5651 sorgusu", lookupPage],
   arsiv: ["Arşiv", archivePage],
   hotspot: ["Hotspot", listPage("Hotspot doğrulamaları", "hotspot", [["q", "Telefon, ad, MAC"], ["srcip", "IP"]],
     [{ t: "Zaman", f: r => when(r.ts) }, { t: "Olay", f: r => ({ sms: "SMS gönderildi", "sms-hata": "SMS gönderilemedi", dogrulandi: "Doğrulandı", yeniden: "Yeniden bağlandı" })[r.event] || r.event },
@@ -267,6 +255,61 @@ function vpnTable(rows) {
   return table([{ t: "Kullanıcı", f: r => r.site ? r.user : who(r.user) }, { t: "Firewall", k: "dev" }, { t: "Başlangıç", f: r => when(r.start_ts) },
     { t: "Bitiş", f: r => r.end_ts ? when(r.end_ts) : tag("ok", "Açık / bitiş kaydı yok") }, { t: "Süre", n: 1, f: r => dur(r.duration) }, { t: "Uzak IP", k: "remip" }, { t: "Verilen IP", k: "tunnelip" }, { t: "Tür", k: "tunneltype" },
     { t: "Kullanıcıya", n: 1, f: r => bytes(r.sent) }, { t: "Kullanıcıdan", n: 1, f: r => bytes(r.rcvd) }, { t: "Bitiş nedeni", k: "reason" }], rows);
+}
+function lookupPage(out, get) {
+  const box = h("div", { class: "stack" }), modes = h("div", { class: "seg noprint" });
+  const pick = byMac => {
+    modes.replaceChildren(...[[false, "IP ve porta göre"], [true, "MAC adresine göre"]].map(([m, t]) => h("button", { type: "button", "aria-pressed": String(m === byMac), onclick: () => pick(m) }, t)));
+    box.replaceChildren();
+    (byMac ? macLookup : ipLookup)(box, get);
+  };
+  out.append(h("div", { class: "head" }, h("h1", {}, "5651 sorgusu"), printBtn()), modes, box);
+  pick(false);
+}
+function ipLookup(out, get) {
+  const v = { when: trNow().slice(0, 16), natip: "", natport: "", dstip: "", srcip: "", tol: "2" }, body = h("div");
+  const q = () => new URLSearchParams(Object.entries({ ...v, src: F.src }).filter(x => x[1] !== "")).toString();
+  const inp = (k, t, ph, type = "text") => field(t, h("input", { type, step: 1, value: v[k], placeholder: ph, oninput: e => v[k] = e.target.value.trim() }));
+  const load = () => get(body, async () => {
+    const rows = (await api("lookup?" + q())).rows;
+    return panel(`${num(rows.length)} eşleşme${rows.length === 1000 ? " (ilk 1.000; port ya da hedef IP ekleyerek daraltın)" : ""}`, table(accessCols(), rows, "Bu ölçütlere uyan oturum bulunamadı. Saat payını artırın ya da yalnızca IP ile deneyin."));
+  });
+  out.append(h("p", { class: "muted" }, "Resmî bir talepte verilen gerçek (dış) IP, port ve saate göre o anda açık olan oturumları; iç IP, MAC, cihaz adı ve kullanıcı bilgisiyle bulur. Saatler Türkiye saatidir; talepteki saat UTC ise 3 saat ekleyin."),
+    h("form", { class: "panel filters", onsubmit: e => { e.preventDefault(); load(); } }, srcSelect(() => { }), inp("when", "Tarih ve saat", "", "datetime-local"), inp("tol", "Pay (± dakika)", "2", "number"),
+      inp("natip", "Gerçek (dış) IP", "203.0.113.10"), inp("natport", "Dış port", "51234", "number"), inp("dstip", "Hedef IP", "isteğe bağlı"), inp("srcip", "İç IP", "isteğe bağlı"), h("button", { class: "primary" }, "Sorgula"), csvBtn("lookup", q)), body);
+}
+function macLookup(out, get) {
+  const to = trNow().slice(0, 16), v = { mac: "", from: new Date(Date.parse(to + "Z") - 30 * 864e5).toISOString().slice(0, 16), to };
+  const leases = h("div"), traffic = h("div", { class: "stack" });
+  const from = h("input", { type: "datetime-local", value: v.from, oninput: e => v.from = e.target.value }), till = h("input", { type: "datetime-local", value: v.to, oninput: e => v.to = e.target.value });
+  const enc = o => new URLSearchParams(Object.entries(o).filter(x => x[1] !== "")).toString();
+  const load = () => {
+    const ask = { ...v, src: F.src };  // sonuç ekrandayken form değişse de trafik ve CSV aynı sorguya ait kalır
+    traffic.replaceChildren();
+    get(leases, async () => {
+      const d = await api("mac/history?" + enc(ask));
+      const more = h("button", { class: "primary noprint", onclick: () => { more.disabled = true; show(0); } }, "Trafiği de göster");
+      const show = offset => get(traffic, async () => {
+        try {
+          const t = await api("mac/traffic?" + enc({ ...ask, offset }));
+          if (t.ips) show.ips = t.ips;
+          const ips = show.ips, sum = k => ips.reduce((a, r) => a + r[k], 0), total = sum("n");
+          return [panel(`Trafik: ${num(total)} oturum, ${bytes(sum("rcvd"))} inen, ${bytes(sum("sent"))} giden`, table([{ t: "IP", f: r => who(r.ip) }, { t: "Firewall", k: "dev" }, { t: "MAC kaynağı", k: "mac_src" },
+            { t: "İlk oturum", f: r => when(r.first_ts) }, { t: "Son oturum", f: r => when(r.last_ts) }, { t: "Oturum", n: 1, f: r => num(r.n) }, { t: "İnen", n: 1, f: r => bytes(r.rcvd) }, { t: "Giden", n: 1, f: r => bytes(r.sent) }],
+            ips, "Bu aralıkta bu cihaza ait trafik kaydı yok.")),
+          total > 0 && panel("Oturumlar", table(accessCols(), t.rows), h("div", { class: "filters noprint", style: "margin-top:10px" },
+            h("button", { disabled: !offset, onclick: () => show(offset - 200) }, "Önceki"), h("button", { disabled: offset + t.rows.length >= total, onclick: () => show(offset + 200) }, "Sonraki"),
+            h("span", { class: "muted" }, `${num(offset + 1)}–${num(offset + t.rows.length)}. kayıtlar, en yeni önce`), csvBtn("mac-trafik", () => enc(ask))))];
+        } catch (x) { more.disabled = false; throw x; }
+      });
+      return panel(`${d.mac}: ${num(d.rows.length)} IP dönemi`, table([{ t: "IP", f: r => who(r.ip) }, { t: "İlk kayıt", f: r => when(r.first_ts) }, { t: "Son yenileme", f: r => when(r.last_ts) },
+        { t: "Bitiş", f: r => r.end_ts ? when(r.end_ts) : "Bitiş kaydı yok" }, { t: "Bitiş nedeni", k: "reason" }, { t: "Cihaz adı", k: "host" }, { t: "DHCP sunucusu", k: "dev" }, { t: "Kayıt", n: 1, f: r => num(r.records) }],
+        d.rows, "Bu aralıkta bu MAC için DHCP kaydı yok. Cihaz sabit IP kullanıyorsa trafiği göstererek arayın."), h("div", { class: "filters", style: "margin-top:10px" }, more, d.rows.length > 0 && csvBtn("mac", () => enc(ask))));
+    });
+  };
+  out.append(h("p", { class: "muted" }, "Bir cihazın MAC adresine hangi tarihlerde hangi IP adreslerinin verildiğini DHCP kayıtlarından bulur. Telefonlar her Wi-Fi ağında farklı, rastgele bir MAC kullanabilir; cihazın o ağdaki adresini yazın."),
+    h("form", { class: "panel filters", onsubmit: e => { e.preventDefault(); load(); } }, srcSelect(() => { if (F.src) { from.value = v.from = F.from; till.value = v.to = F.to; } }),
+      field("MAC adresi", h("input", { required: true, placeholder: "00:15:5D:01:02:03", oninput: e => v.mac = e.target.value.trim() })), field("Başlangıç", from), field("Bitiş", till), h("button", { class: "primary" }, "Sorgula")), leases, traffic);
 }
 function accessCols() {
   return [{ t: "Başlangıç", f: r => when(r.start_ts) }, { t: "Bitiş", f: r => when(r.end_ts) }, { t: "Firewall", k: "dev" }, { t: "Kullanıcı", f: r => who(r.user) }, { t: "İç IP", f: r => who(r.srcip) },

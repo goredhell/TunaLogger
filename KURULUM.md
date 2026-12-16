@@ -514,6 +514,7 @@ Delil değeri için 5070 sayılı Kanun kapsamındaki bir elektronik sertifika h
 
 - **Canlı panel:** Firewall seçin; CPU, bellek, bant genişliği ve oturum grafikleri ile o anda en çok kullanan uygulama, site, kaynak, hedef ve ülkeler. *İncele* ilgili kayıtları açar.
 - **5651 sorgusu:** Savcılık ya da kolluk talebindeki gerçek IP, port ve saati girin. O anda açık oturumu iç IP, MAC, cihaz ve kullanıcıyla verir.
+  *MAC adresine göre* sekmesi bir cihaza hangi tarihlerde hangi IP'lerin verildiğini gösterir; *Trafiği de göster* o cihazın oturumlarını açar. Bütün sorgular denetim kaydına girer.
 - **Arşiv > Dışa aktar:** Gün seçin ya da aralık ekleyin. Paket ham logları, imzaları ve damgaları içerir; TunaLogger olmadan da doğrulanabilir (içindeki BENIOKU.txt).
 - **Arşiv > Geçici içe aktarma:** Paketi yükleyin, *Doğrula ve aç* deyin, sonra *İncele*. Canlı veriye karışmaz, seçtiğiniz süre sonunda silinir.
 - **Otomatik kopya:** `[backup] dir` ile her günün paketi NAS'a da yazılır. Ubuntu'da NAS paylaşımını `/etc/fstab` ile bağlayın (`cifs`, `uid=tunalogger,gid=tunalogger,credentials=...`) ve `install.sh`'i bundan sonra yeniden çalıştırın. Windows'ta paylaşıma bilgisayar hesabı için yazma izni verin.

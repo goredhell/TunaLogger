@@ -19,6 +19,7 @@ from werkzeug.exceptions import HTTPException
 from . import __version__, archive, dhcp, fgapi, mailer, settings
 from .common import AUDIT, RawWriter, now, raw_line, read_json, setup_logging, write_json
 from .indexer import index_import
+from .parser import mac as parse_mac
 from .queries import Query, Store, lookup, parse_when
 from .settings import PERMS, UserError, accounts, check_pw, set_account
 
@@ -30,10 +31,11 @@ IMPORT_DAYS = 7
 # Uç nokta -> gereken yetkiler (biri yeterli). Burada olmayan her uç yalnızca super admine açıktır.
 OPEN = {"me", "logout", "password"}
 NEED = {"status": ("genel", "canli"), "dashboard": ("genel",), "live_now": ("canli",), "live_history": ("canli",), "live_top": ("canli",),
-        "users": ("kullanicilar",), "person": ("kullanicilar",), "vpn": ("vpn",), "api_lookup": ("sorgu",), "to_csv": ("csv",),
+        "users": ("kullanicilar",), "person": ("kullanicilar",), "vpn": ("vpn",), "api_lookup": ("sorgu",), "mac_history": ("sorgu",), "mac_traffic": ("sorgu",), "to_csv": ("csv",),
         "arch": ("arsiv", "disa", "ice"), "verify": ("arsiv",), "export": ("disa",), "download": ("disa",), "del_export": ("disa",),
         "upload": ("ice",), "do_import": ("ice",), "del_import": ("ice",), "listing": ()}
-KIND = {"traffic": "trafik", "web": "web", "event": "olaylar", "dhcp": "dhcp", "hotspot": "hotspot", "vpn": "vpn", "users": "kullanicilar", "lookup": "sorgu"}
+KIND = {"traffic": "trafik", "web": "web", "event": "olaylar", "dhcp": "dhcp", "hotspot": "hotspot", "vpn": "vpn", "users": "kullanicilar", "lookup": "sorgu",
+        "mac": "sorgu", "mac-trafik": "sorgu"}
 
 
 # ---------- arka plan işleri ----------
@@ -295,6 +297,24 @@ def create_app(cfg):
         audit("5651-sorgu", request.query_string.decode())
         return jsonify(rows=do_lookup())
 
+    def mac_arg():
+        m = parse_mac(request.args.get("mac"))
+        if not m:
+            raise UserError("MAC adresini 12 haneli yazın, ör. 00:15:5D:01:02:03")
+        return m
+
+    @app.get("/api/mac/history")
+    def mac_history():
+        m = mac_arg()
+        audit("5651-mac-sorgu", request.query_string.decode())
+        return jsonify(mac=m, rows=query().mac_history(m))
+
+    @app.get("/api/mac/traffic")
+    def mac_traffic():
+        m, q, pg = mac_arg(), query(), page()
+        audit("5651-mac-trafik", request.query_string.decode())
+        return jsonify(ips=None if pg["offset"] else q.access(mac=m, summary=True), rows=q.access(mac=m, **pg))
+
     @app.get("/api/csv/<kind>")
     def to_csv(kind):
         if kind not in KIND:
@@ -303,6 +323,10 @@ def create_app(cfg):
         audit("csv-" + kind, request.query_string.decode())
         if kind == "lookup":
             rows = do_lookup()
+        elif kind == "mac":
+            rows = query().mac_history(mac_arg())
+        elif kind == "mac-trafik":
+            rows = query().access(mac=mac_arg(), limit=CSV_LIMIT + 1)
         elif kind == "vpn":
             rows = query().vpn()["sessions"]
         elif kind == "users":
