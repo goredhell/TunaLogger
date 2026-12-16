@@ -176,7 +176,7 @@ class Indexer:
                     log.info("%s damgalandı: %s", day, archive.stamp(self.cfg, day))
                     self.errors.pop("damga", None)
                 except Exception as e:
-                    self.errors["damga"] = f"Zaman damgası alınamadı, 15 dakikada bir yeniden denenecek: {e}"
+                    self.errors["damga"] = f"Zaman damgası sorunu: {e}"
                     self.next_stamp = time.time() + 900
                     break
 

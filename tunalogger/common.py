@@ -33,7 +33,7 @@ class Config:
         self.keys = self.data / "keys"
         self.collector = {"bind": "0.0.0.0", "udp_port": 514, "tcp_port": 0, "tls_port": 0} | c.get("collector", {})
         self.retention = {"access_days": 735, "utm_days": 180} | c.get("retention", {})
-        self.timestamp = {"url": "", "username": "", "password": "", "ca_file": "", "command": []} | c.get("timestamp", {})
+        self.timestamp = {"provider": "", "url": "", "username": "", "password": "", "ca_file": "", "command": []} | c.get("timestamp", {})
         self.web = {"bind": "0.0.0.0", "port": 8443} | c.get("web", {})
         self.limits = {"query_memory": "2GB", "query_threads": 4, "index_memory": "1GB"} | c.get("limits", {})
         self.alerts = {"silent_minutes": 15, "min_free_percent": 10} | c.get("alerts", {})

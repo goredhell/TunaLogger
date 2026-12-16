@@ -2,7 +2,10 @@
 import argparse
 import getpass
 import multiprocessing as mp
+import os
 import sys
+import tempfile
+from pathlib import Path
 
 from . import archive
 from .common import Config
@@ -23,6 +26,7 @@ def main():
     p.add_argument("name")
     p = sub.add_parser("verify", help="Arşivi doğrula")
     p.add_argument("days", nargs="*", help="YYYY-AA-GG; boşsa tümü")
+    sub.add_parser("stamp-test", help="Zaman damgası ayarını dene (bir damga harcar)")
     p = sub.add_parser("export", help="Günleri paketle")
     p.add_argument("target")
     p.add_argument("days", nargs="+")
@@ -55,6 +59,24 @@ def main():
             for x in r["warnings"]:
                 print("   uyarı:", x)
         sys.exit(1 if bad else 0)
+    elif a.cmd == "stamp-test":
+        if not archive.tsa_enabled(cfg):
+            sys.exit("[timestamp] ayarı boş")
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "deneme"
+            f.write_bytes(os.urandom(32))
+            try:
+                blob = archive.request_stamp(cfg, f, Path(d) / "damga")
+            except Exception as e:
+                sys.exit(f"Damga alınamadı: {e}")
+            print("Damga alındı:", archive.check_stamp(blob, f.read_bytes(), "")["time"])
+            if not cfg.timestamp["ca_file"]:
+                sys.exit("Uyarı: ca_file boş, damgayı kimin verdiği doğrulanmadı")
+            try:
+                archive.check_stamp(blob, f.read_bytes(), cfg.timestamp["ca_file"])
+            except Exception as e:
+                sys.exit(f"Damga ca_file ile doğrulanamadı: {e}")
+            print("Sağlayıcının sertifikası doğrulandı")
     elif a.cmd == "export":
         print(archive.export_days(cfg, a.days, a.target))
 

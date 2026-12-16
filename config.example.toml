@@ -44,10 +44,12 @@ utm_days = 180                        # Web adresi/uygulama/tehdit logları (565
 
 [timestamp]
 # RFC 3161 zaman damgası sunucusu. Boşsa arşiv yalnızca yerel anahtarla imzalanır ve panel uyarır.
+# TÜBİTAK Kamu SM için: provider = "kamusm", url = "http://zd.kamusm.gov.tr", username = müşteri no, password = zaman damgası parolası
+provider = ""                         # "kamusm" ya da boş (standart RFC 3161)
 url = ""
-username = ""                         # Sunucu HTTP Basic kimlik doğrulaması istiyorsa
+username = ""                         # Boş provider'da: sunucu HTTP Basic kimlik doğrulaması istiyorsa
 password = ""
-ca_file = ""                          # Sağlayıcının kök sertifikası (PEM), doğrulama için
+ca_file = ""                          # Sağlayıcının kök sertifikası (PEM ya da .crt), doğrulama için
 # Sağlayıcı kendi istemcisini şart koşuyorsa url yerine komut kullanın.
 # {file} damgalanacak dosya, {out} damganın yazılacağı dosya.
 command = []

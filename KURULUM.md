@@ -341,11 +341,38 @@ DNS sunucunuz iç ağdaysa *Misafir-DNS* kuralının hedefini ona göre değişt
 
 ### Zaman damgası
 
-`config.toml` içindeki `[timestamp]` bölümüne sağlayıcının RFC 3161 adresini ve `ca_file` olarak kök sertifikasını yazın. Dışarıya yalnızca 32 baytlık özet gider, log gitmez.
+TunaLogger her gün, bir önceki günün imza dosyasına tek damga alır: yılda 365. Dışarıya yalnızca 32 baytlık özet gider, log gitmez.
+Damga alınamazsa 15 dakikada bir yeniden denenir ve uyarı verilir; bekleyen geçmiş günler hesap açılınca sırayla damgalanır.
 
-- Delil değeri için 5070 sayılı Kanun kapsamındaki bir elektronik sertifika hizmet sağlayıcısından (ör. TÜBİTAK Kamu SM) hizmet alın. Günde bir damga yeter, yılda 365.
-- Sağlayıcı standart RFC 3161 yerine kendi istemcisini istiyorsa `command` alanını kullanın. Bu yol henüz gerçek bir sağlayıcıyla denenmedi.
-- Sözleşme yapılana kadar geçici olarak `http://timestamp.digicert.com` kullanılabilir. Teknik olarak geçerlidir, 5070 kapsamında sayılmaz.
+**TÜBİTAK Kamu SM**
+
+1. [zdportal.kamusm.gov.tr](https://zdportal.kamusm.gov.tr/) adresinden *kurumsal* başvuru yapıp kontör siparişi verin. En küçük paket 10.000 kontördür.
+2. Verilen müşteri numarası ve parolayı `config.toml` dosyasına yazın:
+
+```
+[timestamp]
+provider = "kamusm"
+url = "http://zd.kamusm.gov.tr"
+username = "<müşteri no>"
+password = "<zaman damgası parolası>"
+ca_file = "/opt/tunalogger/kamusm-kok.crt"
+```
+
+3. Kök sertifikayı [sertifikalar.kamusm.gov.tr](https://sertifikalar.kamusm.gov.tr) adresinden indirip `ca_file` yoluna koyun. Hangi kökün zaman damgası için kullanıldığını Kamu SM'ye sorun.
+   Gerekirse alt kökü de PEM olarak aynı dosyaya ekleyin.
+4. Kurulum komutunu yeniden çalıştırın, ardından deneyin (bir kontör harcar):
+
+```
+cd /opt/tunalogger && sudo -u tunalogger venv/bin/python -m tunalogger -c config.toml stamp-test
+```
+
+- Sunucu HTTP kullanır; parola açık gitmez ama dinleyen biri tahmin denemesi yapabilir. Bu hesapta uzun, başka yerde kullanılmayan bir parola seçin.
+- Satın almadan denemek için Kamu SM'den test hesabı isteyin (`bilgi@kamusm.gov.tr`). `/opt/tunalogger/config.toml` dosyasını `deneme.toml` adıyla kopyalayın, test hesabını ve
+  `url = "http://tzd.kamusm.gov.tr"` adresini **yalnızca kopyaya** yazıp `-c deneme.toml stamp-test` ile çalıştırın. Asıl dosyaya yazarsanız arşiviniz 5070 kapsamında geçersiz test damgaları alır.
+- Bağlantı biçimi, açık kaynaklı Kamu SM istemcilerinden alınmıştır; gerçek sunucuyla henüz denenmedi.
+
+**Başka sağlayıcı:** `provider` boş kalsın; RFC 3161 adresini `url`, varsa HTTP Basic bilgilerini `username` ve `password` alanına yazın. Sağlayıcı kendi istemcisini istiyorsa `command` kullanın.
+Delil değeri için 5070 sayılı Kanun kapsamındaki bir elektronik sertifika hizmet sağlayıcısı seçin.
 
 ## 5. Günlük kullanım
 

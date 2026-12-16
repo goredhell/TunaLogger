@@ -18,8 +18,9 @@ from pathlib import Path
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import hashes, padding, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from rfc3161_client import HashAlgorithm, TimestampRequestBuilder, VerifierBuilder, decode_timestamp_response
 
@@ -164,14 +165,40 @@ def pending_stamps(cfg):
     return [d for d in manifest_days(cfg) if not (cfg.manifests / f"{d}.json.tsr").exists()]
 
 
+def kamusm_identity(customer, password, digest, iterations=100):
+    """Kamu SM sunucusunun RFC 3161'e ek olarak istediği "identity" başlığı: özet, paroladan türetilen anahtarla şifrelenir."""
+    iv = os.urandom(16)  # Kamu SM istemcileri tuz ve IV için aynı değeri kullanır
+    key = hashlib.pbkdf2_hmac("sha256", password.encode(), iv, iterations, 32)
+    pad = padding.PKCS7(128).padder()
+    enc = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor()
+    body = enc.update(pad.update(digest) + pad.finalize()) + enc.finalize()
+
+    def der(tag, v):
+        assert len(v) < 128
+        return bytes([tag, len(v)]) + v
+
+    def num(n):
+        return der(2, n.to_bytes(n.bit_length() // 8 + 1, "big"))
+    return der(0x30, num(int(customer)) + der(4, iv) + num(iterations) + der(4, iv) + der(4, body)).hex()
+
+
 def stamp(cfg, day):
-    """Damga imza dosyasının özeti üzerinedir; dışarıya yalnızca bu 32 baytlık özet gider."""
-    t = cfg.timestamp
     sig = cfg.manifests / f"{day}.json.sig"
     out = cfg.manifests / f"{day}.json.tsr"
+    blob = request_stamp(cfg, sig, Path(f"{out}.tmp"))
+    # Önce saklanır: kök sertifika ayarı yanlışsa her denemede yeniden kontör harcanmasın. Arşiv doğrulaması hatayı gösterir.
+    write_bytes(out, blob)
+    try:
+        return check_stamp(blob, sig.read_bytes(), cfg.timestamp["ca_file"])
+    except Exception as e:
+        raise RuntimeError(f"{day} damgası alındı ama ca_file ile doğrulanamadı, kök sertifikayı denetleyin: {e}") from e
+
+
+def request_stamp(cfg, sig, tmp):
+    """Damga imza dosyasının özeti üzerinedir; dışarıya yalnızca bu 32 baytlık özet gider."""
+    t = cfg.timestamp
     data = sig.read_bytes()
     if t["command"]:
-        tmp = Path(f"{out}.tmp")
         cmd = [a.replace("{file}", str(sig)).replace("{out}", str(tmp)) for a in t["command"]]
         r = subprocess.run(cmd, capture_output=True, timeout=120)
         if r.returncode or not tmp.exists():
@@ -182,18 +209,30 @@ def stamp(cfg, day):
         req = (TimestampRequestBuilder().data(data).hash_algorithm(HashAlgorithm.SHA256)
                .nonce(nonce=True).cert_request(cert_request=True).build())
         h = {"Content-Type": "application/timestamp-query", "Accept": "application/timestamp-reply", "User-Agent": "tsa-client"}
-        if t["username"]:
+        if t["provider"] == "kamusm":
+            if not str(t["username"]).isdigit() or not t["password"]:
+                raise RuntimeError("Kamu SM için username müşteri numarası (yalnızca rakam) olmalı, password boş olmamalı")
+            h["identity"] = kamusm_identity(t["username"], t["password"], hashlib.sha256(data).digest())
+        elif t["username"]:
             h["Authorization"] = "Basic " + base64.b64encode(f"{t['username']}:{t['password']}".encode()).decode()
         with urllib.request.urlopen(urllib.request.Request(t["url"], req.as_bytes(), h), timeout=30) as r:
             blob = r.read(1 << 20)
-        resp = decode_stamp(blob)
+        try:
+            resp = decode_stamp(blob)
+        except Exception:
+            raise RuntimeError("Sunucu zaman damgası yerine anlaşılmayan bir yanıt verdi; adresi, hesabı ve kontörü denetleyin") from None
         if resp.status not in (0, 1):
-            raise RuntimeError(f"Damga sunucusu reddetti: {resp.status_string}")
+            raise RuntimeError(f"Damga sunucusu reddetti (hesap, parola ya da kontör): {resp.status_string}")
         if resp.tst_info.nonce != req.nonce:
             raise RuntimeError("Damga yanıtı isteğe ait değil")
-    info = check_stamp(blob, data, t["ca_file"])
-    write_bytes(out, blob)
-    return info
+    check_stamp(blob, data, "")
+    return blob
+
+
+def load_certs(path):
+    """PEM (birden çok olabilir) ya da sağlayıcıların yayımladığı ikili .crt/.cer."""
+    raw = Path(path).read_bytes()
+    return x509.load_pem_x509_certificates(raw) if b"-----BEGIN" in raw else [x509.load_der_x509_certificate(raw)]
 
 
 def _tlv(b, pos):
@@ -242,7 +281,7 @@ def check_stamp(blob, data, ca_file):
         raise ValueError("Zaman damgası bu dosyaya ait değil")
     if ca_file:
         b = VerifierBuilder()
-        for c in x509.load_pem_x509_certificates(Path(ca_file).read_bytes()):
+        for c in load_certs(ca_file):
             b = b.add_root_certificate(c)
         b.build().verify(resp, digest)
     return {"time": resp.tst_info.gen_time.astimezone(TZ).isoformat(timespec="seconds"), "trusted": bool(ca_file)}

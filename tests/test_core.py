@@ -1,5 +1,6 @@
 """python -m unittest discover tests"""
 import gzip
+import hashlib
 import shutil
 import sys
 import tempfile
@@ -7,6 +8,8 @@ import unittest
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
+
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from tunalogger import archive  # noqa: E402
@@ -52,6 +55,23 @@ class Base(unittest.TestCase):
         ix.daily()
         self.assertEqual(ix.errors, {})
         return self.day.strftime("%Y-%m-%d")
+
+
+class KamuSM(unittest.TestCase):
+    def test_identity(self):
+        """Başlık: SEQUENCE { müşteri no, tuz, yineleme, IV, AES-256-CBC(özet) }"""
+        digest = hashlib.sha256(b"x").digest()
+        raw = bytes.fromhex(archive.kamusm_identity("200", "gizli", digest))
+        self.assertEqual(raw[:2], bytes([0x30, len(raw) - 2]))
+        parts, i = [], 2
+        while i < len(raw):
+            parts.append((raw[i], raw[i + 2:i + 2 + raw[i + 1]]))
+            i += 2 + raw[i + 1]
+        self.assertEqual([p[0] for p in parts], [2, 4, 2, 4, 4])
+        cust, salt, it, iv, enc = [p[1] for p in parts]
+        self.assertEqual((cust, it), (b"\x00\xc8", b"\x64"))
+        d = Cipher(algorithms.AES(hashlib.pbkdf2_hmac("sha256", b"gizli", salt, 100, 32)), modes.CBC(iv)).decryptor()
+        self.assertEqual(d.update(enc) + d.finalize(), digest + b"\x10" * 16)
 
 
 class Parsing(unittest.TestCase):
