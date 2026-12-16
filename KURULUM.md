@@ -47,7 +47,7 @@ Ayrı bir sanal sunucu önerilir; DHCP ya da etki alanı sunucusuna kurmayın. K
 | 10 milyon | 4–6 | 16 GB | 1,2 TB |
 
 - İşletim sistemi: **Ubuntu Server 26.04 LTS** (önerilen, lisans ücreti yok), sistem diski 40 GB. Windows Server 2019+ da desteklenir, sistem diski 80 GB.
-- Veri diskini SSD seçin, ayrı tutun ve LVM kullanın; sonradan büyütmek kolay olur.
+- Veri diskini SSD seçin ve sistem diskinden ayrı tutun.
 - Ubuntu güncellemelerini açık tutun (`unattended-upgrades`). Sunucunun bakımı artık sizdedir.
 - Disk değerleri log başına 150 bayt varsayar (sıkıştırılmış arşiv + dizin) ve pay içerir. Sentetik testte log başına yaklaşık 75 bayt ölçüldü; gerçek loglar daha az sıkışır.
 - Günlük sayınızı bilmiyorsanız 100 kullanıcı için kabaca 1–2 milyon varsayın, ilk haftadan sonra **Arşiv** sayfasındaki "Satır" ve "Boyut" sütunlarından düzeltin.
@@ -57,18 +57,83 @@ Ayrı bir sanal sunucu önerilir; DHCP ya da etki alanı sunucusuna kurmayın. K
 
 ### Ubuntu (önerilen)
 
-1. Ubuntu Server 26.04 LTS'yi kurun. Kurulumda *OpenSSH server* seçili olsun. Veri diskini `/srv/tunalogger` altına bağlayın (`/etc/fstab` içinde de tanımlı olmalı).
-2. `sudo apt install -y git && git clone https://github.com/goredhell/TunaLogger.git && cd TunaLogger` ile indirin. `cp config.example.toml config.toml` deyip dosyayı düzenleyin: üç firewall'un IP'si ve DC'nin adı.
-3. Klasörün içinde (adresleri kendinize göre değiştirin; hotspot yoksa `--guest-from` yazmayın):
+Örneklerde TunaLogger `tunalogger.firma.local` / `10.0.0.50`, yönetici ağı `10.0.0.0/24`, DC'ler `10.0.0.10`, `10.0.0.11`, `10.0.0.12`. Kendi değerlerinizi yazın.
 
-   ```bash
-   sudo bash install.sh --names tunalogger.firma.local,10.0.0.50 --panel-from 10.0.0.0/24 --agent-from 10.0.0.10 --guest-from 172.16.0.0/24
-   sudo ufw allow OpenSSH
-   sudo ufw enable
-   ```
+**1. İşletim sistemi.** Ubuntu Server 26.04 LTS'yi kurun, *OpenSSH server* seçili olsun. Sabit IP verin, DNS'e sunucunun adını ekleyin.
+
+```bash
+sudo apt update && sudo apt upgrade -y
+sudo apt install -y git
+timedatectl
+```
+
+*System clock synchronized: yes* görünmeli; Ubuntu'yu FortiGate'lerle aynı NTP kaynağına yönlendirin.
+
+**2. Veri diski.** Loglar için ikinci bir disk takıp `/data` yoluna bağlayın. Önce boş diskin adını bulun:
+
+```bash
+lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT
+```
+
+Aşağıda `sdb` varsayıldı. **`mkfs` diskteki her şeyi siler, adı iki kez denetleyin.**
+
+```bash
+sudo mkfs.ext4 -m 1 -L tunadata /dev/sdb
+sudo mkdir -p /data
+echo 'LABEL=tunadata /data ext4 defaults,noatime,nofail 0 2' | sudo tee -a /etc/fstab
+sudo reboot
+```
+
+Yeniden bağlanınca `findmnt /data` diski göstermeli. Göstermiyorsa devam etmeyin, loglar sistem diskine yazılır.
+
+**3. İndirme ve ayar.**
+
+```bash
+git clone https://github.com/goredhell/TunaLogger.git
+cd TunaLogger
+cp config.example.toml config.toml
+nano config.toml
+```
+
+- `data_dir = "/data/tunalogger"`. Log yolu yalnızca bu dosyadan belirlenir, panelden değiştirilemez.
+- Her FortiGate için bir `[[firewall]]` bloğu: ad ve logun geleceği IP.
+- **Windows DHCP çalışan DC varsa** her biri için bir `[[dhcp]]` bloğu, `path` satırı olmadan:
+
+  ```toml
+  [[dhcp]]
+  name = "DC1"
+
+  [[dhcp]]
+  name = "DC2"
+  ```
+
+- **Windows DHCP yoksa** (IP'leri yalnızca FortiGate dağıtıyorsa) örnekteki `[[dhcp]]` bloğunu silin; kalırsa "DHCP ajanı hiç bağlanmadı" uyarısı sürer.
+- Adlarda yalnızca İngilizce harf, rakam, nokta ve tire kullanın; firewall ve DC adlarının hepsi birbirinden farklı olmalı.
+
+**4. Kurulum.** Aşağıdaki iki komuttan yalnızca durumunuza uyanı çalıştırın.
+
+Windows DHCP çalışan DC yoksa:
+
+```bash
+sudo bash install.sh --names tunalogger.firma.local,10.0.0.50 --panel-from 10.0.0.0/24
+```
+
+DC varsa, ajan kurulacak bütün DC'lerin IP'lerini virgülle ve boşluksuz ekleyin:
+
+```bash
+sudo bash install.sh --names tunalogger.firma.local,10.0.0.50 --panel-from 10.0.0.0/24 --agent-from 10.0.0.10,10.0.0.11,10.0.0.12
+```
+
+Hotspot kullanacaksanız komuta `--guest-from <misafir ağı>` da ekleyin. Ardından:
+
+```bash
+sudo ufw allow OpenSSH
+sudo ufw enable
+```
+
+**5. Sonra:** paneli `https://tunalogger.firma.local:8443` adresinden açın, [FortiGate loglarını yönlendirin](#fortigate-üç-cihazda-da-fortios-7414) ve DC varsa [ajanı kurun](#dcye-dhcp-ajanı-kurulumu).
 
 Betik super admin (`admin`) için parola ister, düşük yetkili `tunalogger` hesabını ve systemd servisini oluşturur, UDP alım tamponunu 64 MB'a çıkarır.
-Saat eşitlemesi için `timedatectl` çıktısında *System clock synchronized: yes* görünmeli; Ubuntu'yu FortiGate'lerle aynı NTP kaynağına yönlendirin.
 
 | İş | Komut |
 |---|---|
@@ -98,21 +163,92 @@ Tarayıcı uyarısını kaldırmak için `keys\server.crt` dosyasını yönetici
 **FortiGate'in dağıttığı IP'ler** için ek iş yok: DHCP kayıtları syslog içinde gelir (log no 26001 ve 26002) ve yalnızca o FortiGate'in trafiğiyle eşleştirilir;
 şubelerde aynı IP aralığı kullanılsa da karışmaz.
 
-**Windows DHCP** için DC'ye küçük bir ajan kurulur. DC'nin parolasını TunaLogger'a vermeniz, klasör paylaşmanız ya da DC'de port açmanız gerekmez.
+**Windows DHCP'nin dağıttığı IP'ler** için DHCP rolü çalışan her DC'ye küçük bir ajan kurulur. DC'nin parolasını TunaLogger'a vermeniz, klasör paylaşmanız ya da DC'de port açmanız gerekmez.
 
-1. `config.toml` içinde `[[dhcp]] name = "DC1"` olsun (`path` satırı olmadan).
-2. Panelde **Ayarlar > DHCP ajanı > Anahtar üret** deyip anahtarı kopyalayın.
-3. `dc-agent\tunalogger-dhcp-agent.ps1` ile TunaLogger'ın `server.crt` dosyasını DC'ye kopyalayın. Yönetici PowerShell'de:
+Ajan istemiyorsanız günlük klasörünü salt okunur paylaşıp `path` yazabilirsiniz; TunaLogger klasörü kendisi okur.
+
+### DC'ye DHCP ajanı kurulumu
+
+Aşağıdaki adımları her DC için yineleyin.
+
+**1. DC'de DHCP rolünü denetleyin.** `Running` yazmıyorsa o DC'ye ajan gerekmez, `config.toml` dosyasına da yazmayın.
+
+```powershell
+Get-Service DHCPServer
+```
+
+**2. TunaLogger sunucusunu hazırlayın.** DC, `config.toml` içinde `[[dhcp]]` bloğu olarak, IP'si de `--agent-from` içinde olmalı. Sonradan DC ekliyorsanız `config.toml` dosyasını
+düzenleyip kurulum komutunu bütün DC IP'leriyle yeniden çalıştırın; veriler korunur.
+
+**3. Sertifikayı alın.** TunaLogger sunucusunda:
+
+```bash
+sudo install -m 644 -o $USER /data/tunalogger/keys/server.crt ~/server.crt
+```
+
+**4. İki dosyayı DC'de aynı klasöre kopyalayın:** `server.crt` (bütün DC'ler için aynı) ve depodaki `dc-agent/tunalogger-dhcp-agent.ps1`. `server.key` dosyasını hiçbir yere kopyalamayın.
+
+**5. Anahtar üretin.** Panelde **Ayarlar > DHCP ajanı** tablosunda o DC'nin satırındaki *Anahtar üret* düğmesine basıp anahtarı kopyalayın. Anahtar bir kez gösterilir ve her DC'ninki ayrıdır.
+
+**6. DC'den bağlantıyı sınayın.** `TcpTestSucceeded : True` görünmeli:
+
+```powershell
+Test-NetConnection tunalogger.firma.local -Port 8443
+```
+
+**7. Ajanı kurun.** DC'de yönetici PowerShell'de, dosyaların bulunduğu klasörde:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tunalogger-dhcp-agent.ps1 -Install -Server https://tunalogger.firma.local:8443 -Name DC1 -Certificate .\server.crt
 ```
 
-Ajan zamanlanmış görev olarak, SYSTEM hesabıyla dakikada bir çalışır; DHCP günlüğünü yalnızca okur ve yalnızca `server.crt` sertifikasına bağlanır.
-TunaLogger kapalıyken kayıt kaybolmaz, 7 gün içinde bağlantı gelince kaldığı yerden sürer. 15 dakika ses çıkmazsa kritik uyarı gelir.
-Betik denetim günlüğünün kapalı ya da boyut sınırının düşük olduğunu görürse uyarır. Kaldırmak için aynı betiği `-Uninstall` ile çalıştırın.
+- `-Name`, `config.toml` içindeki adla aynı olmalı.
+- `[web] port` değerini değiştirdiyseniz `-Server` içinde o portu yazın.
+- Anahtar sorulunca yapıştırın. Sonunda *Bağlantı başarılı* ve *Görev kuruldu* yazmalı.
 
-Ajan istemiyorsanız günlük klasörünü salt okunur paylaşıp `path` yazabilirsiniz; TunaLogger klasörü kendisi okur.
+**8. DHCP günlüğünü denetleyin.** Betik boyut sınırı uyarısı verdiyse aşağıdakini çalıştırın; sınır dolarsa Windows kaydı durdurur. DHCP birkaç saniye kesilir.
+
+```powershell
+Set-DhcpServerAuditLog -MaxMBFileSize 700
+Restart-Service DHCPServer
+```
+
+Günlük kapalı uyarısı aldıysanız ilk komutu `Set-DhcpServerAuditLog -Enable $true -MaxMBFileSize 700` olarak yazın.
+
+**9. Panelde doğrulayın.** **Ayarlar > DHCP ajanı** tablosunda *Son bağlantı* saati, **DHCP** sayfasında yeni kayıtlar görünmeli. `server.crt` ile betiğin kopyasını DC'den silebilirsiniz.
+
+**Nasıl çalışır?** Ajan `C:\Program Files\TunaLoggerDhcpAgent` klasörüne kurulur ve zamanlanmış görev olarak, SYSTEM hesabıyla dakikada bir çalışır. DHCP günlüğünü yalnızca okur.
+TunaLogger kapalıyken kayıt kaybolmaz, 7 gün içinde bağlantı gelince kaldığı yerden sürer. 15 dakika ses çıkmazsa kritik uyarı gelir.
+
+#### Ajan sorunları
+
+| Belirti | Neden ve çözüm |
+|---|---|
+| `Unable to connect to the remote server` | DC sunucuya ulaşamıyor. DC'nin IP'si `--agent-from` içinde mi, port doğru mu, aradaki firewall'da DC → TunaLogger izni var mı bakın. |
+| `Could not establish trust relationship for the SSL/TLS secure channel` | Sunucunun sertifikası DC'deki `server.crt` ile aynı değil. Aşağıya bakın. |
+| `(401) Unauthorized` | Anahtar ya da `-Name` yanlış. Anahtarı panelden yenileyip ajanı yeniden kurun. |
+| Panelde *DHCP ajanından … dakikadır haber yok* | DC'de `C:\Program Files\TunaLoggerDhcpAgent\agent.log` dosyasına bakın. |
+
+**Sertifika hatası:** Her TunaLogger kurulumu kendi sertifikasını üretir. Sunucuyu yeniden kurduysanız adı ve IP'si aynı kalsa da eski `server.crt` geçmez. Sunucunun gösterdiği sertifikayı dosyayla karşılaştırın:
+
+```powershell
+$h='tunalogger.firma.local'; $p=8443
+$t=New-Object Net.Sockets.TcpClient($h,$p); $s=New-Object Net.Security.SslStream($t.GetStream(),$false,{$true}); $s.AuthenticateAsClient($h,$null,'Tls12',$false)
+"SUNUCU:"; New-Object Security.Cryptography.X509Certificates.X509Certificate2($s.RemoteCertificate) | Format-List Subject,Issuer,NotBefore,Thumbprint; $t.Close()
+"DOSYA:"; New-Object Security.Cryptography.X509Certificates.X509Certificate2((Resolve-Path .\server.crt).Path) | Format-List Subject,Issuer,NotBefore,Thumbprint
+```
+
+- Issuer ile Subject aynı, `Thumbprint` farklıysa: dosya eski bir kurulumdan kalmadır. 3. adımla yenisini alın.
+- Issuer genel bir sertifika otoritesiyse: arada ters proxy vardır. Ajanı doğrudan TunaLogger'ın kendi adresine ve portuna bağlayın.
+- Issuer bir güvenlik ürünüyse (FortiGate, antivirüs): SSL incelemesi yapılıyordur. TunaLogger adresini incelemeden muaf tutun.
+
+#### Sunucu değişince ya da ajanı kaldırırken
+
+TunaLogger'ı yeni bir sunucuya ya da sıfırdan kurduysanız sertifika ve anahtarlar değişir. Her DC'de önce ajanı kaldırın, sonra 3. adımdan başlayarak yeniden kurun:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tunalogger-dhcp-agent.ps1 -Uninstall
+```
 
 ### FortiGate (üç cihazda da, FortiOS 7.4.14)
 

@@ -24,11 +24,24 @@ Hedef: Ubuntu Server 26.04 LTS. Windows Server da desteklenir (`install.ps1`).
 git clone https://github.com/goredhell/TunaLogger.git
 cd TunaLogger
 cp config.example.toml config.toml
-nano config.toml
+nano config.toml   # log yolu, firewall'lar ve varsa DC'ler
+```
+
+**Windows DHCP çalışan DC yoksa** `config.toml` içindeki `[[dhcp]]` bloğunu silin ve:
+
+```bash
 sudo bash install.sh --names tunalogger.firma.local,10.0.0.50 --panel-from 10.0.0.0/24
 ```
 
-Sunucu boyutlandırma, FortiGate komutları, DHCP ajanı, hotspot ve 5651 notları: **[KURULUM.md](KURULUM.md)**
+**DC varsa** her biri için bir `[[dhcp]]` bloğu yazın ve DC'lerin IP'lerini `--agent-from` ile verin:
+
+```bash
+sudo bash install.sh --names tunalogger.firma.local,10.0.0.50 --panel-from 10.0.0.0/24 --agent-from 10.0.0.10,10.0.0.11
+```
+
+Ardından her DC'ye ajanı kurun: **[DC'ye DHCP ajanı kurulumu](KURULUM.md#dcye-dhcp-ajanı-kurulumu)**
+
+Veri diski, sunucu boyutlandırma, FortiGate komutları, hotspot ve 5651 notları: **[KURULUM.md](KURULUM.md)**
 
 `config.toml` parola ve iç ağ bilgisi içerebilir; `.gitignore` içindedir, depoya eklemeyin.
 
